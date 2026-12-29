@@ -134,6 +134,12 @@
   #planDialog { width: min(420px, 94vw); border: 1px solid var(--line); border-radius: 20px; background: var(--card); color: var(--ink); padding: 18px; }
   #planDialog::backdrop { background: rgba(0,0,0,.75); }
   #planMsg { color: var(--rose); min-height: 1.3em; }
+  .help summary { cursor: pointer; font-weight: 650; font-size: 17px; }
+  .help ul { margin: 12px 0 0; padding-left: 20px; line-height: 1.5; }
+  .help li { margin-bottom: 6px; }
+  .warn { margin-top: 14px; padding: 12px; border: 1px solid var(--rose); border-radius: 12px; }
+  .warn strong { color: var(--rose); }
+  .warn ul { margin-top: 6px; }
   .person { padding: 12px 0; border-top: 1px solid var(--line); }
   .btn-block { display: block; width: 100%; margin-top: 14px; }
   @media print { .no-print { display: none !important; } body { background: white; color: black; } }
@@ -294,6 +300,7 @@
       <div class="row" style="margin-top:14px">
         <button class="btn-gold" id="connectBtn">Connect</button>
       </div>
+      <button class="btn-ghost btn-block" type="button" data-help style="margin-top:10px">How this works</button>
     </div>
   </section>
 
@@ -328,7 +335,83 @@
         <button class="btn-gold" id="parentEntry" type="button">We’re the parents</button>
         <button class="btn" id="refreshBtn" type="button">Refresh</button>
       </div>
+      <button class="btn-ghost btn-block" type="button" data-help style="margin-top:10px">How this works</button>
     </div>
+  </section>
+
+  <section class="screen" id="help" aria-labelledby="helpHeading">
+    <div class="hero">
+      <div class="kicker">Help</div>
+      <h2 id="helpHeading">How this works</h2>
+      <p class="lede" style="margin:0">Tap a topic to open it.</p>
+    </div>
+    <details class="card help" open>
+      <summary>Adding a wish</summary>
+      <ul>
+        <li>Tap your name on the home screen, type what you want, and tap <b>Add</b>.</li>
+        <li><b>Link:</b> paste it and leave the name blank if you like. The name, picture, and price fill in within a few minutes when the shop allows it.</li>
+        <li><b>Photo or screenshot:</b> take or choose one. A name is optional, but it helps.</li>
+        <li>Tap <b>Edit</b> on a wish to fix anything.</li>
+      </ul>
+      <div class="warn"><strong>Watch out</strong><ul>
+        <li>Wait for “Saved” before you close the app. If the signal drops, stay on the page and tap Add again.</li>
+        <li>Walmart, Amazon, and Target often block links. Add a screenshot and type a short name instead.</li>
+        <li>“Seen for” prices can be wrong or out of date.</li>
+        <li>Anyone in the family can edit or remove any wish. Remove happens right away and has no undo.</li>
+        <li>Everyone in the family can see your photos, and a removed photo stays in the private store’s history. Keep addresses, cards, and private messages out of the picture.</li>
+      </ul></div>
+    </details>
+    <details class="card help">
+      <summary>Kids: who’s getting what for the parents</summary>
+      <ul>
+        <li>Open a parent’s list and tap <b>Open the kids’ gift plan</b>.</li>
+        <li>The first kid makes up a secret code and shares it with the others. Everyone else enters that same code.</li>
+        <li>Tap <b>I’m getting this</b> on a gift. The other kids see your name on it. Tap <b>Change my mind</b> to let it go.</li>
+      </ul>
+      <div class="warn"><strong>Watch out</strong><ul>
+        <li>Don’t tell a parent the code, and don’t pick one they could guess.</li>
+        <li>Your phone remembers the code. Tap <b>Hide the gift plan</b> before a parent uses your phone.</li>
+        <li>“Forgot the code? Start over” erases everyone’s picks. Ask the other kids for the code first.</li>
+      </ul></div>
+    </details>
+    <details class="card help">
+      <summary>Parents: shopping</summary>
+      <ul>
+        <li>Tap <b>We’re the parents</b> and enter the passcode.</li>
+        <li>Claim a gift, enter the store and price, and tap <b>Mark got it</b> once it’s bought. Kids can’t see any of this.</li>
+        <li>Bought gifts leave the <b>Open</b> tab. Find them under <b>All</b>.</li>
+        <li>Parents’ own wishes aren’t in Shopping, because both parents share it.</li>
+      </ul>
+      <div class="warn"><strong>Watch out</strong><ul>
+        <li>Nobody can recover a forgotten passcode. Write it down somewhere safe.</li>
+        <li>Go to Settings and tap <b>Lock parent side</b> before you hand your phone to a kid.</li>
+      </ul></div>
+    </details>
+    <details class="card help">
+      <summary>Parents: names, budgets, and a new year</summary>
+      <ul>
+        <li>In <b>Settings</b>, change names and budgets, or choose whose list a grandkid is under. Then tap <b>Save family settings</b>.</li>
+        <li>The total is everyone’s budget added together.</li>
+        <li><b>Start a new year</b> saves a copy of the list, then clears it for next Christmas.</li>
+      </ul>
+      <div class="warn"><strong>Watch out</strong><ul>
+        <li>Switching tabs before you save loses your changes in Family and budgets.</li>
+        <li>Starting a new year clears wishes, claims, prices, and notes on every phone. The app can’t show the old copy, so do it after Christmas.</li>
+      </ul></div>
+    </details>
+    <details class="card help">
+      <summary>Phones and the store key</summary>
+      <ul>
+        <li>Each phone needs the store key once.</li>
+        <li>If the app asks for the key again, the old one has probably expired. A parent can make a new one on GitHub.</li>
+        <li>Not seeing a change? Tap <b>Refresh</b> on the home screen. For app updates, close the app completely and reopen it.</li>
+      </ul>
+      <div class="warn"><strong>Watch out</strong><ul>
+        <li>Anyone with the store key can change or delete the whole list. Don’t post it or text it outside the family.</li>
+        <li>If a phone is lost, a parent should cancel the key on GitHub and make a new one.</li>
+      </ul></div>
+    </details>
+    <button class="btn btn-block" id="helpBack" type="button">Back</button>
   </section>
 
   <section class="screen" id="browse" aria-labelledby="browseHeading">
@@ -494,7 +577,7 @@ function safeUrl(raw) {
 function show(id) {
   document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
   $(id).classList.add("on");
-  $("homeBtn").hidden = id === "home" || id === "join" || id === "setup";
+  $("homeBtn").hidden = id === "home" || id === "join" || id === "setup" || id === "help";
 }
 function prioLabel(n) { return Number(n) === 3 ? "Must have" : Number(n) === 1 ? "Nice to have" : "Really want"; }
 function money(v) {
@@ -1081,7 +1164,7 @@ function planPanel() {
     <button class="btn btn-block" type="button" data-plan-open>Open the kids’ gift plan</button></div>`;
   const lost = Object.entries(plan.claims).filter(([id, c]) => c.year === listYear() && !remote.wishes.some(w => w.id === id));
   return `<div class="card"><h3>Kids’ gift plan is open</h3>
-    <p class="meta">Hide it before a parent uses this phone.</p>
+    <p class="meta">Hide it before a parent uses this phone. This phone remembers the code until you do.</p>
     ${lost.map(([id, c]) => `<p class="meta">${esc(planName(c))} was getting “${esc(c.title)}” for ${esc(c.forName)}. It’s no longer on the list. <button class="danger" type="button" data-unclaim="${esc(id)}">Clear</button></p>`).join("")}
     <button class="btn btn-block" type="button" data-plan-hide>Hide the gift plan</button></div>`;
 }
@@ -1409,6 +1492,7 @@ function renderSettings() {
       <button class="btn btn-block" id="addKid" type="button">Add a kid or grandkid</button>
       <p class="meta" id="setTotal"></p>
       <p class="meta" id="setMsg" role="alert" style="color:var(--rose)"></p>
+      <p class="hint">Changes here aren’t kept until you save. Before renaming anyone, close and reopen the app on every phone so they all have the latest version.</p>
       <button class="btn-gold btn-block" type="submit">Save family settings</button>
     </form>
     <div class="card">
@@ -1615,6 +1699,13 @@ function goHome() {
   window.scrollTo(0, 0);
 }
 $("homeBtn").onclick = goHome;
+let helpFrom = "home";
+document.querySelectorAll("[data-help]").forEach(btn => btn.onclick = () => {
+  helpFrom = btn.closest(".screen").id;
+  show("help");
+  window.scrollTo(0, 0);
+});
+$("helpBack").onclick = () => { show(helpFrom); window.scrollTo(0, 0); };
 $("browseHome").onclick = goHome;
 $("browseBtn").onclick = () => withStore("Loading…", async () => {
   await loadPublicList();
