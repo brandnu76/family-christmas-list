@@ -316,8 +316,8 @@
       <label for="parentNames">Your names, comma separated</label>
       <input id="parentNames" placeholder="Mom, Dad" maxlength="80" />
       <label for="kidNames">Kids and grandkids, comma separated</label>
-      <input id="kidNames" value="Devin, Jeremiah, Marissa, jazz-min, Zaria, Taitum, Summer, Skyler, Whitlee" maxlength="200" />
-      <p class="hint">Budgets: Devin, Jeremiah, Marissa, jazz-min, and Zaria $400 each ($2,000 total). Taitum, Summer, Skyler, and Whitlee are under their parents’ lists.</p>
+      <input id="kidNames" placeholder="First names" maxlength="200" />
+      <p class="hint">Set budgets, and whose list a grandkid is under, in Settings afterwards.</p>
       <div class="row" style="margin-top:16px">
         <button class="btn-gold" id="createFamily">Create the list</button>
       </div>
@@ -544,16 +544,6 @@ const OWNER = "brandnu76";
 const DATA_REPO = "family-christmas-list-data";
 const DATA_PATH = "list.json";
 const TOKEN_KEY = "family-christmas-token";
-// Starting values, used until a parent saves Family settings.
-const BUDGETS = {
-  devin: 400, jeremiah: 400, marissa: 400,
-  "jazz-min": 400, zaria: 400,
-  taitum: 0, summer: 0, skyler: 0, whitlee: 0
-};
-const CAREGIVERS = {
-  "jazz-min": ["summer", "skyler"],
-  zaria: ["taitum", "whitlee"]
-};
 const $ = (id) => document.getElementById(id);
 
 let token = localStorage.getItem(TOKEN_KEY) || "";
@@ -602,18 +592,12 @@ function money(v) {
   return Number.isFinite(n) ? n : 0;
 }
 function dollars(n) { return "$" + Math.round(n).toLocaleString("en-US"); }
-// Settings writes managedBy on every kid, so its presence means the budget was set there too.
-function budgetFor(kid) {
-  if ("managedBy" in kid || kid.budget) return Number(kid.budget) || 0;
-  return BUDGETS[norm(kid.name)] || 0;
-}
+function budgetFor(kid) { return Number(kid.budget) || 0; }
 function totalBudget() { return remote.kids.reduce((sum, k) => sum + budgetFor(k), 0); }
 function norm(name) { return String(name || "").toLowerCase(); }
 function kidName(id) { return (remote.kids.find(k => k.id === id) || {}).name || "Someone"; }
 function managerOf(kid) {
-  const boss = "managedBy" in kid
-    ? remote.kids.find(k => k.id === kid.managedBy)
-    : remote.kids.find(k => (CAREGIVERS[norm(k.name)] || []).includes(norm(kid.name)));
+  const boss = remote.kids.find(k => k.id === kid.managedBy);
   return boss && boss.id !== kid.id ? boss.id : "";
 }
 function managedKids(kid) { return remote.kids.filter(k => managerOf(k) === kid.id); }
@@ -849,7 +833,7 @@ $("createFamily").onclick = () => withStore("Saving…", async () => {
   statusBag = { items: {}, hidden: [] };
   remote = {
     familyName, parents,
-    kids: kids.map(name => ({ id: uid(), name, budget: BUDGETS[name.toLowerCase()] || 0 })),
+    kids: kids.map(name => ({ id: uid(), name, budget: 0, managedBy: "" })),
     wishes: [],
     status: await encryptStatus(statusBag, pin)
   };
