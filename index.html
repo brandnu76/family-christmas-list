@@ -540,6 +540,7 @@ async function gh(method, path, body) {
 function publicView() {
   return {
     familyName: remote.familyName,
+    year: remote.year,
     parents: remote.parents,
     kids: remote.kids,
     wishes: remote.wishes,
@@ -562,10 +563,11 @@ async function loadRemote() {
 async function loadPublicList() {
   await readListFile();
 }
+function encodeList() { return btoa(unescape(encodeURIComponent(JSON.stringify(publicView())))); }
 async function putRemote() {
   // Only re-encrypt after a successful unlock, or a wrong passcode would replace the parents' data.
   if (parentUnlocked) remote.status = await encryptStatus(statusBag, parentPin);
-  const content = btoa(unescape(encodeURIComponent(JSON.stringify(publicView()))));
+  const content = encodeList();
   const body = { message: "Update family Christmas list", content, branch: "main" };
   if (sha) body.sha = sha;
   const saved = await gh("PUT", `/repos/${OWNER}/${DATA_REPO}/contents/${DATA_PATH}`, body);
@@ -583,6 +585,39 @@ async function updateRemote(change, needsParent) {
       if (err.status !== 409 || attempt >= 3) throw err;
       toast("Someone else saved. Trying again…", 0);
       await new Promise(r => setTimeout(r, 200 + Math.random() * 400));
+    }
+  }
+}
+function listYear() {
+  if (remote.year) return remote.year;
+  const now = new Date();
+  return now.getMonth() < 6 ? now.getFullYear() - 1 : now.getFullYear();
+}
+// Save the loaded list as archive/<year>.json. Never replaces a copy made earlier:
+// a second copy of the same year becomes <year>-2.json, and so on.
+async function putArchive(year, mine) {
+  const send = (path, oldSha) => gh("PUT", `/repos/${OWNER}/${DATA_REPO}/contents/${path}`, {
+    message: "Save a copy of Christmas " + year, content: encodeList(), branch: "main", sha: oldSha
+  }).then(saved => ({ path, sha: saved.content.sha }));
+  if (mine) return send(mine.path, mine.sha);
+  for (let n = 1; ; n++) {
+    try { return await send(`archive/${year}${n > 1 ? "-" + n : ""}.json`); }
+    catch (err) { if (err.status !== 422 || n >= 9) throw err; }
+  }
+}
+async function startNewYear(year) {
+  let copy = null;
+  for (let attempt = 0; ; attempt++) {
+    await loadRemote();
+    if (!parentUnlocked) throw new Error("Passcode no longer opens the list. Unlock again.");
+    copy = await putArchive(year, copy);
+    remote.year = year + 1;
+    remote.wishes = [];
+    statusBag = { items: {}, hidden: [] };
+    try { await putRemote(); return; }
+    catch (err) {
+      // Nothing was cleared, so show the real list again.
+      if (err.status !== 409 || attempt >= 3) { await loadRemote().catch(() => {}); throw err; }
     }
   }
 }
@@ -666,7 +701,7 @@ $("createFamily").onclick = () => withStore("Saving…", async () => {
   show("home");
 });
 function renderHome() {
-  $("homeKicker").textContent = remote.familyName;
+  $("homeKicker").textContent = remote.familyName + (remote.year ? " · " + remote.year : "");
   const picks = remote.kids.filter(k => !isManaged(k.name));
   $("kidPicks").innerHTML = picks.map(k => {
     const extra = managedNames(k.name).map(kidByName).filter(Boolean).map(c => c.name);
@@ -767,6 +802,7 @@ function itemStatus(id) {
   return statusBag.items[id] || { claimedBy: "", purchased: false, price: "", store: "", adultNote: "" };
 }
 function setStatus(id, patch) {
+  if (!parentWishes().some(w => w.id === id)) throw new Error("That gift is no longer on the list. Refresh to catch up.");
   statusBag.items[id] = { ...itemStatus(id), ...patch };
 }
 $("wishForm").onsubmit = (e) => {
@@ -838,7 +874,42 @@ function renderSettings() {
       <p class="meta">Lock the parent side before handing this phone to a kid.</p>
       <button class="btn btn-block" id="lockParents" type="button">Lock parent side</button>
       <button class="btn btn-block" id="changeKey" type="button">Change store key</button>
+    </div>
+    <div class="card">
+      <h3>Start a new year</h3>
+      <p class="meta">Saves a copy of this year in the private store, then clears the list. Names, budgets, and the passcode stay.</p>
+      <button class="btn btn-block" id="newYearOpen" type="button">Start a new year</button>
+      <form id="newYearForm" hidden>
+        <label for="oldYear">Which Christmas is this list for?</label>
+        <input id="oldYear" type="number" inputmode="numeric" min="2000" max="2100" required value="${Number(listYear())}" />
+        <p class="hint" id="newYearNote"></p>
+        <div class="row">
+          <button class="btn-ghost" id="newYearCancel" type="button">Cancel</button>
+          <button class="btn-gold" type="submit">Save copy and clear</button>
+        </div>
+      </form>
     </div>`;
+  const describe = () => {
+    const count = parentWishes().length;
+    const year = Number($("oldYear").value);
+    $("newYearNote").textContent = `${count === 1 ? "1 wish" : count + " wishes"} will be saved as ${year}, then removed from every phone along with claims, prices, and notes. The empty list will be for ${year + 1}.`;
+  };
+  const toggle = open => { $("newYearForm").hidden = !open; $("newYearOpen").hidden = open; describe(); };
+  $("oldYear").oninput = describe;
+  $("newYearOpen").onclick = () => toggle(true);
+  $("newYearCancel").onclick = () => toggle(false);
+  $("newYearForm").onsubmit = (e) => {
+    e.preventDefault();
+    const year = Number($("oldYear").value);
+    toggle(false); // a second tap must not start another year
+    withStore("Saving a copy…", async () => {
+      await startNewYear(year);
+      Object.keys(draftTimers).forEach(key => clearTimeout(draftTimers[key]));
+      Object.keys(drafts).forEach(key => delete drafts[key]);
+      renderParent();
+      toast(`Saved ${year}. Ready for ${year + 1}.`, 4000);
+    });
+  };
   const lock = () => {
     parentPin = "";
     parentUnlocked = false;

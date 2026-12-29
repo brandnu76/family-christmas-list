@@ -6,6 +6,10 @@ Open the site: https://brandnu76.github.io/family-christmas-list/
 
 Wishes sync through the private data repo (`family-christmas-list-data`), not this public site. Bought, claimed, price, and parent notes stay encrypted with the parent passcode.
 
+## Starting a new year
+
+Parents → Settings → **Start a new year** saves the list to `archive/<year>.json` in the private data repo, then clears wishes, claims, prices, and notes. Names, budgets, and the passcode stay. To undo it, put the archived file's contents back into `list.json`.
+
 ## Store key rule
 
 - One key, for `family-christmas-list-data` only. No other repos, no extra permissions.
