@@ -867,6 +867,7 @@ function renderParent() {
   const wishes = parentWishes();
   const shown = parentTab === "all" ? wishes : wishes.filter(w => !itemStatus(w.id).purchased);
   // Open skips grandkids with nothing to buy; Shop and All list everyone.
+  const typing = document.activeElement && document.activeElement.dataset.field ? { ...document.activeElement.dataset } : null;
   const lists = remote.kids.filter(k => parentTab !== "open" || !isManaged(k.name) || shown.some(w => w.kidId === k.id));
   $("parentBody").innerHTML = lists.map(k => {
     const items = shown.filter(w => w.kidId === k.id);
@@ -882,6 +883,10 @@ function renderParent() {
       </form>`;
   }).join("");
   bindParent();
+  if (typing) {
+    const box = $("parentBody").querySelector(`[data-field="${typing.field}"][data-id="${typing.id}"]`);
+    if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+  }
 }
 function wishCard(w) {
   const st = itemStatus(w.id);
@@ -901,11 +906,30 @@ function wishCard(w) {
     ${linkHtml(w.link, "Open link")}
     <div class="chips">${claims}<button class="chip" data-clear="${w.id}">Clear claim</button></div>
     <div class="row">
-      <input data-field="store" data-id="${w.id}" aria-label="Store" placeholder="Store" value="${esc(st.store)}" />
-      <input data-field="price" data-id="${w.id}" aria-label="Price" placeholder="Price" value="${esc(st.price)}" />
+      <input data-field="store" data-id="${w.id}" aria-label="Store" placeholder="Store" value="${esc(fieldValue(w.id, "store"))}" />
+      <input data-field="price" data-id="${w.id}" aria-label="Price" placeholder="Price" value="${esc(fieldValue(w.id, "price"))}" />
     </div>
-    <input data-field="adultNote" data-id="${w.id}" aria-label="Parent note" placeholder="Note only you two see" value="${esc(st.adultNote)}" style="margin-top:8px" />
+    <input data-field="adultNote" data-id="${w.id}" aria-label="Parent note" placeholder="Note only you two see" value="${esc(fieldValue(w.id, "adultNote"))}" style="margin-top:8px" />
   </article>`;
+}
+// Text typed but not saved yet, kept so a redraw cannot wipe it.
+const drafts = {};
+const draftTimers = {};
+function fieldValue(id, field) {
+  const key = id + field;
+  return key in drafts ? drafts[key] : itemStatus(id)[field];
+}
+function saveDraft(id, field) {
+  const key = id + field;
+  clearTimeout(draftTimers[key]);
+  if (!(key in drafts)) return;
+  withStore("Saving…", async () => {
+    if (!(key in drafts)) return hideToast();
+    const typed = drafts[key];
+    await updateRemote(() => setStatus(id, { [field]: typed.trim() }), true);
+    if (drafts[key] === typed) delete drafts[key];
+    refreshTotals();
+  });
 }
 function bindParent() {
   $("parentBody").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
@@ -931,12 +955,15 @@ function bindParent() {
     await updateRemote(() => setStatus(btn.dataset.clear, { claimedBy: "" }), true);
     renderParent();
   }));
-  $("parentBody").querySelectorAll("[data-field]").forEach(input => input.onchange = () => {
-    const value = input.value.trim();
-    withStore("Saving…", async () => {
-      await updateRemote(() => setStatus(input.dataset.id, { [input.dataset.field]: value }), true);
-      refreshTotals();
-    });
+  $("parentBody").querySelectorAll("[data-field]").forEach(input => {
+    const { id, field } = input.dataset;
+    // Save shortly after typing stops, since a phone may leave the app before the box loses focus.
+    input.oninput = () => {
+      drafts[id + field] = input.value;
+      clearTimeout(draftTimers[id + field]);
+      draftTimers[id + field] = setTimeout(() => saveDraft(id, field), 800);
+    };
+    input.onchange = () => saveDraft(id, field);
   });
   $("parentBody").querySelectorAll("[data-addfor]").forEach(btn => btn.onclick = () => {
     const form = $("parentBody").querySelector(`[data-addform="${btn.dataset.addfor}"]`);
