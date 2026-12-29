@@ -329,6 +329,11 @@
       <div class="kicker" id="homeKicker">Christmas</div>
       <h2>Who’s adding a wish?</h2>
       <p class="lede">A new wish shows up on the other phones. Bought stays on the parent side.</p>
+      <div class="card" id="shareNote" style="margin:0 0 12px" hidden>
+        <strong>Who wants this?</strong>
+        <p class="meta" id="shareText" style="overflow-wrap:anywhere"></p>
+        <button class="danger" id="shareCancel" type="button">Never mind</button>
+      </div>
       <div class="kid-picks" id="kidPicks"></div>
       <button class="btn btn-block" id="browseBtn" type="button">See everyone’s wishes</button>
       <div class="row" style="margin-top:10px">
@@ -351,13 +356,14 @@
         <li>Tap your name on the home screen, type what you want, and tap <b>Add</b>.</li>
         <li><b>Link:</b> paste it and leave the name blank if you like. The name, picture, and price fill in within a few minutes when the shop allows it.</li>
         <li><b>Photo or screenshot:</b> take or choose one. A name is optional, but it helps.</li>
+        <li><b>Android:</b> with the app installed, tap Share in a shop’s app or website and pick Christmas List. On an iPhone, copy the link and paste it.</li>
         <li>Tap <b>Edit</b> on a wish to fix anything.</li>
       </ul>
       <div class="warn"><strong>Watch out</strong><ul>
         <li>Wait for “Saved” before you close the app. If the signal drops, stay on the page and tap Add again.</li>
         <li>Walmart, Amazon, and Target often block links. Add a screenshot and type a short name instead.</li>
         <li>“Seen for” prices can be wrong or out of date.</li>
-        <li>Anyone in the family can edit or remove any wish. Remove happens right away and has no undo.</li>
+        <li>Anyone in the family can edit or remove any wish. To undo a removal, open <b>Recently removed</b> under that person’s wishes.</li>
         <li>Everyone in the family can see your photos, and a removed photo stays in the private store’s history. Keep addresses, cards, and private messages out of the picture.</li>
       </ul></div>
     </details>
@@ -393,10 +399,11 @@
         <li>In <b>Settings</b>, change names and budgets, or choose whose list a grandkid is under. Then tap <b>Save family settings</b>.</li>
         <li>The total is everyone’s budget added together.</li>
         <li><b>Start a new year</b> saves a copy of the list, then clears it for next Christmas.</li>
+        <li><b>See past years</b> shows old lists and what was bought. <b>Recently removed</b> lets you put a wish back or delete it for good.</li>
       </ul>
       <div class="warn"><strong>Watch out</strong><ul>
         <li>Switching tabs before you save loses your changes in Family and budgets.</li>
-        <li>Starting a new year clears wishes, claims, prices, and notes on every phone. The app can’t show the old copy, so do it after Christmas.</li>
+        <li>Starting a new year clears wishes, claims, prices, and notes on every phone. It also empties Recently removed. Do it after Christmas.</li>
       </ul></div>
     </details>
     <details class="card help">
@@ -412,6 +419,16 @@
       </ul></div>
     </details>
     <button class="btn btn-block" id="helpBack" type="button">Back</button>
+  </section>
+
+  <section class="screen" id="past" aria-labelledby="pastHeading">
+    <div class="hero">
+      <div class="kicker">Parents</div>
+      <h2 id="pastHeading">Past years</h2>
+      <div class="chips" id="pastYears"></div>
+    </div>
+    <div id="pastBody"></div>
+    <button class="btn btn-block" id="pastBack" type="button">Back to Settings</button>
   </section>
 
   <section class="screen" id="browse" aria-labelledby="browseHeading">
@@ -754,6 +771,7 @@ async function startNewYear(year) {
     copy = await putArchive(year, copy);
     remote.year = year + 1;
     remote.wishes = [];
+    remote.removed = [];
     statusBag = { items: {}, hidden: [] };
     try { await putRemote(); return; }
     catch (err) {
@@ -842,6 +860,7 @@ $("createFamily").onclick = () => withStore("Saving…", async () => {
   show("home");
 });
 function renderHome() {
+  showShared();
   $("homeKicker").textContent = remote.familyName + (remote.year ? " · " + remote.year : "");
   const picks = remote.kids.filter(k => !managerOf(k));
   $("kidPicks").innerHTML = picks.concat(parentLists()).map(k => {
@@ -905,6 +924,12 @@ function renderBrowse() {
 function openKid(id) {
   activeKid = id;
   resetWishForm();
+  if (shared) {
+    $("wishTitle").value = shared.title;
+    $("wishLink").value = shared.link;
+    shared = null;
+    syncWishForm();
+  }
   renderKid();
   show("kid");
   if (parentLists().some(p => p.id === id)) refreshPlan();
@@ -945,14 +970,21 @@ function renderKid() {
       ${linkHtml(w.link, "Link")}
       ${claimHtml(w)}
     </article>`).join("") : `<div class="card empty">Nothing here yet.</div>`);
+  const removed = (remote.removed || []).filter(w => w.kidId === activeKid);
+  if (removed.length) $("kidWishes").insertAdjacentHTML("beforeend", `<details class="card help" id="kidRemoved">
+      <summary>Recently removed (${removed.length})</summary>
+      ${removed.map(w => `<div class="row person" style="align-items:center"><span>${esc(w.title)}</span><button class="icon-btn" type="button" data-putback="${esc(w.id)}" style="flex:0 0 auto">Put back</button></div>`).join("")}
+    </details>`);
+  $("kidWishes").querySelectorAll("[data-putback]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
+    await putBack(btn.dataset.putback);
+    renderKid();
+  }));
   bindPlan($("kidWishes"));
   showPhotos($("kidWishes"));
   $("kidWishes").querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => startEdit(btn.dataset.edit));
   $("kidWishes").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    const gone = remote.wishes.find(w => w.id === btn.dataset.del);
-    await updateRemote(() => { remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del); });
+    await removeWish(btn.dataset.del);
     renderKid();
-    await deletePhoto(gone);
   }));
 }
 // Photos are separate files in the private repo; a wish only holds the path.
@@ -961,6 +993,57 @@ const photoUrls = new Map();
 let pendingPhoto = null;
 let photoPick = 0;
 function photoApi(path) { return `/repos/${OWNER}/${DATA_REPO}/contents/${path}`; }
+// Removed wishes stay in the list file (hidden ones stay in the encrypted part) so they can be put back.
+const KEEP_REMOVED = 40;
+function removedWishes() {
+  return (remote.removed || []).concat(parentUnlocked ? statusBag.removed || [] : []).sort((a, b) => b.removedAt - a.removedAt);
+}
+async function removeWish(id, needsParent) {
+  let dropped = [];
+  await updateRemote(() => {
+    dropped = [];
+    const move = (from, to) => {
+      const w = from.find(x => x.id === id);
+      if (!w) return to;
+      const all = [{ ...w, removedAt: Date.now() }, ...to.filter(x => x.id !== id)];
+      dropped = all.slice(KEEP_REMOVED);
+      return all.slice(0, KEEP_REMOVED);
+    };
+    remote.removed = move(remote.wishes, remote.removed || []);
+    remote.wishes = remote.wishes.filter(w => w.id !== id);
+    if (parentUnlocked) {
+      statusBag.removed = move(statusBag.hidden || [], statusBag.removed || []);
+      statusBag.hidden = (statusBag.hidden || []).filter(w => w.id !== id);
+    }
+  }, needsParent);
+  toast("Removed. You can put it back from Recently removed.", 3500);
+  for (const w of dropped) await deletePhoto(w);
+}
+async function putBack(id, needsParent) {
+  await updateRemote(() => {
+    const secret = ((parentUnlocked && statusBag.removed) || []).find(w => w.id === id);
+    const found = secret || (remote.removed || []).find(w => w.id === id);
+    if (!found) throw new Error("Someone already put that back or deleted it.");
+    if (!people().some(p => p.id === found.kidId)) throw new Error("That person is no longer on the list.");
+    const { removedAt, ...wish } = found;
+    if (secret) {
+      statusBag.removed = statusBag.removed.filter(w => w.id !== id);
+      (statusBag.hidden = statusBag.hidden || []).push(wish);
+    } else {
+      remote.removed = remote.removed.filter(w => w.id !== id);
+      remote.wishes.push(wish);
+    }
+  }, needsParent);
+}
+async function deleteForGood(id) {
+  const gone = removedWishes().find(w => w.id === id);
+  await updateRemote(() => {
+    remote.removed = (remote.removed || []).filter(w => w.id !== id);
+    statusBag.removed = (statusBag.removed || []).filter(w => w.id !== id);
+    delete statusBag.items[id];
+  }, true);
+  await deletePhoto(gone);
+}
 function photoHtml(w) {
   if (!PHOTO_PATH.test(w.photo || "")) return "";
   return `<button class="photo" type="button" data-photo="${w.photo}" data-alt="${esc(w.title)}" aria-label="Open photo: ${esc(w.title)}">Loading photo…</button>`;
@@ -1256,6 +1339,21 @@ $("planForm").onsubmit = (e) => {
   });
 };
 
+// A link sent here from the phone's Share button arrives in the address (see share_target in manifest.json).
+let shared = (() => {
+  const q = new URLSearchParams(location.search);
+  const get = key => (q.get(key) || "").trim();
+  if (!get("url") && !get("text") && !get("title")) return null;
+  history.replaceState(null, "", location.pathname);
+  const from = [get("url"), get("text"), get("title")].find(s => /https?:\/\//i.test(s));
+  const words = s => s.replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim().slice(0, 120);
+  return { link: (from && pickLink(from)) || "", title: words(get("title")) || words(get("text")) };
+})();
+function showShared() {
+  $("shareNote").hidden = !shared;
+  if (shared) $("shareText").textContent = shared.title || shared.link;
+}
+$("shareCancel").onclick = () => { shared = null; showShared(); };
 let editingId = null;
 function editingWish() { return editingId && remote.wishes.find(w => w.id === editingId); }
 function syncWishForm() {
@@ -1368,8 +1466,9 @@ $("unlock").onclick = () => withStore("Checking…", async () => {
 });
 function parentWishes() { return remote.wishes.concat(statusBag.hidden || []); }
 function renderStats() {
-  const spent = Object.values(statusBag.items).reduce((s, st) => s + (st.purchased ? money(st.price) : 0), 0);
-  const planned = Object.values(statusBag.items).reduce((s, st) => s + (!st.purchased ? money(st.price) : 0), 0);
+  const current = parentWishes().map(w => itemStatus(w.id));
+  const spent = current.reduce((s, st) => s + (st.purchased ? money(st.price) : 0), 0);
+  const planned = current.reduce((s, st) => s + (!st.purchased ? money(st.price) : 0), 0);
   $("stats").innerHTML = `
     <div class="stat"><b>${dollars(spent)}</b><span>bought</span></div>
     <div class="stat"><b>${dollars(planned)}</b><span>planned</span></div>
@@ -1390,6 +1489,71 @@ function refreshTotals() {
     if (kid) el.innerHTML = budgetHtml(kid);
   });
 }
+function drawRemoved() {
+  const list = removedWishes();
+  $("removedList").innerHTML = list.length ? list.map(w => {
+    const st = itemStatus(w.id);
+    const who = (people().find(p => p.id === w.kidId) || {}).name || "Someone";
+    const parentsOwn = parentLists().some(p => p.id === w.kidId);
+    return `<div class="person"><strong>${esc(w.title)}</strong>
+      <div class="meta">${esc(who)}’s list${w.secret ? " · just for us" : ""}</div>
+      ${st.purchased && !parentsOwn ? `<div class="hidden-note">Already bought${st.price ? " for " + dollars(money(st.price)) : ""}. Put it back to count it in your totals.</div>` : ""}
+      <div class="row" style="margin-top:8px"><button class="icon-btn" type="button" data-putback="${esc(w.id)}">Put back</button><button class="danger" type="button" data-forever="${esc(w.id)}">Delete for good</button></div></div>`;
+  }).join("") : `<p class="meta">Nothing here. Removed wishes show up here until you start a new year.</p>`;
+  const act = (sel, fn) => $("removedList").querySelectorAll(sel).forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
+    await fn(btn);
+    renderStats();
+    if ($("removedList")) drawRemoved(); // leaves unsaved family settings alone
+  }));
+  act("[data-putback]", btn => putBack(btn.dataset.putback, true));
+  act("[data-forever]", btn => deleteForGood(btn.dataset.forever));
+}
+// Past years: read-only copies made by Start a new year.
+async function openPast() {
+  let files = [];
+  try { files = await gh("GET", photoApi("archive") + "?ref=main"); }
+  catch (err) { if (err.status !== 404) throw err; }
+  const years = files.map(x => (/^(\d{4})(?:-(\d))?\.json$/.exec(x.name))).filter(Boolean)
+    .sort((a, b) => b[1] - a[1] || (b[2] || 1) - (a[2] || 1));
+  $("pastYears").innerHTML = years.map(m => `<button class="chip" type="button" data-year="${m[0]}">${m[1]}${m[2] ? " (copy " + m[2] + ")" : ""}</button>`).join("");
+  $("pastYears").querySelectorAll("[data-year]").forEach(btn => btn.onclick = () => withStore("Loading…", () => showPast(btn.dataset.year)));
+  $("pastBody").innerHTML = `<div class="card empty">No past years yet.</div>`;
+  if (years.length) await showPast(years[0][0]);
+  show("past");
+  window.scrollTo(0, 0);
+}
+async function showPast(name) {
+  const file = await gh("GET", photoApi("archive/" + name) + "?ref=main");
+  const old = JSON.parse(new TextDecoder().decode(unb64(file.content.replace(/\n/g, ""))));
+  let bag = null;
+  try { bag = await decryptStatus(old.status, parentPin); } catch {}
+  if (!parentUnlocked) return;
+  const wishes = (old.wishes || []).concat((bag && bag.hidden) || []);
+  const lists = (old.kids || []).concat((old.parents || []).map(n => ({ id: "parent-" + norm(n), name: n, parent: true })));
+  $("pastYears").querySelectorAll("[data-year]").forEach(b => b.classList.toggle("on", b.dataset.year === name));
+  $("pastBody").innerHTML = (bag ? "" : `<div class="card empty">This year was saved with a different passcode, so it can’t show what was bought.</div>`)
+    + lists.filter(k => !k.parent || wishes.some(w => w.kidId === k.id)).map(k => {
+    const mine = wishes.filter(w => w.kidId === k.id);
+    const status = w => (bag && bag.items[w.id]) || {};
+    const spent = mine.reduce((sum, w) => sum + (status(w).purchased ? money(status(w).price) : 0), 0);
+    return `<div class="section-label">${esc(k.name)}${bag && !k.parent ? " · " + dollars(spent) + " spent" : ""}</div>` + (mine.length ? mine.map(w => {
+      const st = k.parent ? {} : status(w);
+      const facts = [st.store, st.price && dollars(money(st.price)), st.claimedBy && "claimed by " + st.claimedBy].filter(Boolean).join(" · ");
+      return `<article class="card"><h3>${esc(w.title)}</h3>
+        ${st.purchased ? `<div class="hidden-note">✓ Bought</div>` : ""}
+        ${facts ? `<div class="meta">${esc(facts)}</div>` : ""}
+        ${st.adultNote ? `<div class="meta">Note: ${esc(st.adultNote)}</div>` : ""}
+        ${w.details ? `<div class="meta">${esc(w.details)}</div>` : ""}
+        ${photoHtml(w)}${linkHtml(w.link, "Open link")}</article>`;
+    }).join("") : `<div class="card empty">No wishes.</div>`);
+  }).join("");
+  showPhotos($("pastBody"));
+}
+$("pastBack").onclick = () => {
+  if (!parentUnlocked) return goHome();
+  renderParent();
+  show("parent");
+};
 // Work on a copy, then apply it to the latest list on save so other phones' changes are kept.
 function setupFamilyForm() {
   let parents = remote.parents.map(name => ({ was: name, name }));
@@ -1460,7 +1624,7 @@ function setupFamilyForm() {
         if (parentWishes().some(w => gone.has(w.kidId) || dropped.includes(w.kidId))) throw new Error("Someone just added a wish for a person you removed. Nothing was changed.");
         const newIds = {}, newNames = {};
         ps.forEach(p => { if (p.was) { newIds["parent-" + norm(p.was)] = "parent-" + norm(p.name); newNames[p.was] = p.name; } });
-        remote.wishes.forEach(w => { if (newIds[w.kidId]) w.kidId = newIds[w.kidId]; });
+        remote.wishes.concat(remote.removed || []).forEach(w => { if (newIds[w.kidId]) w.kidId = newIds[w.kidId]; });
         Object.values(statusBag.items).forEach(st => { if (newNames[st.claimedBy]) st.claimedBy = newNames[st.claimedBy]; });
         remote.familyName = familyName;
         remote.parents = ps.map(p => p.name);
@@ -1496,6 +1660,15 @@ function renderSettings() {
       <button class="btn-gold btn-block" type="submit">Save family settings</button>
     </form>
     <div class="card">
+      <h3>Recently removed</h3>
+      <div id="removedList"></div>
+    </div>
+    <div class="card">
+      <h3>Past years</h3>
+      <p class="meta">See old lists, with what was bought for whom.</p>
+      <button class="btn btn-block" id="pastOpen" type="button">See past years</button>
+    </div>
+    <div class="card">
       <h3>Start a new year</h3>
       <p class="meta">Saves a copy of this year in the private store, then clears the list. Names, budgets, and the passcode stay.</p>
       <button class="btn btn-block" id="newYearOpen" type="button">Start a new year</button>
@@ -1510,6 +1683,8 @@ function renderSettings() {
       </form>
     </div>`;
   setupFamilyForm();
+  drawRemoved();
+  $("pastOpen").onclick = () => withStore("Loading…", openPast);
   const describe = () => {
     const count = parentWishes().length;
     const year = Number($("oldYear").value);
@@ -1538,6 +1713,7 @@ function renderSettings() {
     sessionStorage.removeItem("family-christmas-pin");
     $("parentBody").innerHTML = "";
     $("stats").innerHTML = "";
+    $("pastBody").innerHTML = "";
   };
   $("lockParents").onclick = () => withStore("Locking…", async () => { lock(); goHome(); });
   $("changeKey").onclick = () => withStore("Working…", async () => {
@@ -1628,14 +1804,8 @@ function saveDraft(id, field) {
 function bindParent() {
   showPhotos($("parentBody"));
   $("parentBody").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    const gone = remote.wishes.find(w => w.id === btn.dataset.del);
-    await updateRemote(() => {
-      remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del);
-      statusBag.hidden = (statusBag.hidden || []).filter(w => w.id !== btn.dataset.del);
-      delete statusBag.items[btn.dataset.del];
-    }, true);
+    await removeWish(btn.dataset.del, true);
     renderParent();
-    await deletePhoto(gone);
   }));
   $("parentBody").querySelectorAll("[data-got]").forEach(btn => btn.onclick = () => {
     const purchased = !itemStatus(btn.dataset.got).purchased;

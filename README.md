@@ -10,7 +10,11 @@ Wishes sync through the private data repo (`family-christmas-list-data`), not th
 
 Parents have wish lists on the home screen and in **See everyone's wishes**. They are left out of the Shopping tabs, because both parents share those.
 
-A wish can have a photo or screenshot. The app shrinks it, removes its location data, and saves it in `photos/` in the private data repo. Removing a wish removes its photo from the current files, but it stays in the repo's Git history. Starting a new year keeps the photos so the saved copy still works.
+A wish can have a photo or screenshot. The app shrinks it, removes its location data, and saves it in `photos/` in the private data repo. A removed wish keeps its photo until a parent deletes it for good. Even then it stays in the repo's Git history. Starting a new year keeps the photos so the saved copy still works.
+
+## Removed wishes and past years
+
+A removed wish moves to **Recently removed** (the latest 40) until the next new year. Parents → Settings → **See past years** shows the copies in `archive/`.
 
 ## Kids' gift plan
 
