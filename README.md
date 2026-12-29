@@ -12,6 +12,14 @@ Parents have wish lists on the home screen and in **See everyone's wishes**. The
 
 A wish can have a photo or screenshot. The app shrinks it, removes its location data, and saves it in `photos/` in the private data repo. Removing a wish removes its photo from the current files, but it stays in the repo's Git history. Starting a new year keeps the photos so the saved copy still works.
 
+## Kids' gift plan
+
+On a parent's list, kids can tap **I'm getting this** so two of them don't buy the same gift. The plan is `kids-plan.json` in the private data repo, encrypted with a code only the kids share. The parent passcode does not open it. If the code is forgotten, starting over erases the plan.
+
+## Names and budgets
+
+Parents → Settings → **Family and budgets** changes names, budgets, and whose list a grandkid is under. The total is the sum of the budgets.
+
 ## Wishes from a link
 
 Paste a link and the name is optional. The app reads a first guess from the address. A GitHub Actions workflow in the private data repo then opens the page and fills in the name, price, and picture, usually within a minute or two. Many big shops block this, so **Edit** on a wish lets anyone fix it.

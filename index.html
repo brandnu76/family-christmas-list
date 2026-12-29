@@ -129,6 +129,12 @@
   #photoView { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 92vh; }
   #photoView::backdrop { background: rgba(0,0,0,.85); }
   #photoView img { display: block; max-width: 96vw; max-height: 80vh; border-radius: 12px; }
+  .plan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .plan p { margin: 0 0 8px; }
+  #planDialog { width: min(420px, 94vw); border: 1px solid var(--line); border-radius: 20px; background: var(--card); color: var(--ink); padding: 18px; }
+  #planDialog::backdrop { background: rgba(0,0,0,.75); }
+  #planMsg { color: var(--rose); min-height: 1.3em; }
+  .person { padding: 12px 0; border-top: 1px solid var(--line); }
   .btn-block { display: block; width: 100%; margin-top: 14px; }
   @media print { .no-print { display: none !important; } body { background: white; color: black; } }
 
@@ -411,6 +417,22 @@
     <div id="parentBody"></div>
   </section>
 
+  <dialog id="planDialog" aria-labelledby="planHeading">
+    <form id="planForm">
+      <h3 id="planHeading">Kids’ gift plan</h3>
+      <p class="hint" id="planLede"></p>
+      <label for="planWho">Whose phone is this?</label>
+      <select id="planWho"></select>
+      <label for="planCode">Kids’ secret code</label>
+      <input id="planCode" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      <p class="hint" id="planMsg" role="alert"></p>
+      <div class="row">
+        <button class="btn-ghost" id="planCancel" type="button">Cancel</button>
+        <button class="btn-gold" id="planOk" type="submit">Open</button>
+      </div>
+      <button class="danger" id="planReset" type="button" style="margin-top:14px">Forgot the code? Start over</button>
+    </form>
+  </dialog>
   <dialog id="photoView" aria-label="Photo">
     <img id="photoViewImg" alt="" />
     <button class="btn-gold btn-block" id="photoClose" type="button">Close</button>
@@ -422,7 +444,7 @@ const OWNER = "brandnu76";
 const DATA_REPO = "family-christmas-list-data";
 const DATA_PATH = "list.json";
 const TOKEN_KEY = "family-christmas-token";
-const TOTAL_BUDGET = 2000;
+// Starting values, used until a parent saves Family settings.
 const BUDGETS = {
   devin: 400, jeremiah: 400, marissa: 400,
   "jazz-min": 400, zaria: 400,
@@ -480,22 +502,28 @@ function money(v) {
   return Number.isFinite(n) ? n : 0;
 }
 function dollars(n) { return "$" + Math.round(n).toLocaleString("en-US"); }
+// Settings writes managedBy on every kid, so its presence means the budget was set there too.
 function budgetFor(kid) {
-  if (kid && kid.budget) return kid.budget;
-  return BUDGETS[(kid.name || "").toLowerCase()] || 0;
+  if ("managedBy" in kid || kid.budget) return Number(kid.budget) || 0;
+  return BUDGETS[norm(kid.name)] || 0;
 }
+function totalBudget() { return remote.kids.reduce((sum, k) => sum + budgetFor(k), 0); }
 function norm(name) { return String(name || "").toLowerCase(); }
 function kidName(id) { return (remote.kids.find(k => k.id === id) || {}).name || "Someone"; }
-function managedNames(name) { return CAREGIVERS[norm(name)] || []; }
-function isManaged(name) { return Object.values(CAREGIVERS).some(list => list.includes(norm(name))); }
-function kidByName(name) { return remote.kids.find(k => norm(k.name) === norm(name)); }
+function managerOf(kid) {
+  const boss = "managedBy" in kid
+    ? remote.kids.find(k => k.id === kid.managedBy)
+    : remote.kids.find(k => (CAREGIVERS[norm(k.name)] || []).includes(norm(kid.name)));
+  return boss && boss.id !== kid.id ? boss.id : "";
+}
+function managedKids(kid) { return remote.kids.filter(k => managerOf(k) === kid.id); }
 // Parents get a wish list too. Their id comes from the name, so older lists need no change.
 function parentLists() {
   return (Array.isArray(remote && remote.parents) ? remote.parents : []).map(name => ({ id: "parent-" + norm(name), name, parent: true }));
 }
 function people() { return remote.kids.concat(parentLists()); }
 function listsFor(kid) {
-  return [kid, ...managedNames(kid.name).map(kidByName).filter(Boolean)];
+  return [kid, ...managedKids(kid)];
 }
 function kidSpend(kidId) {
   const all = remote.wishes.concat(statusBag.hidden || []);
@@ -568,6 +596,7 @@ async function gh(method, path, body, opts = {}) {
 }
 function publicView() {
   return {
+    ...remote,
     familyName: remote.familyName,
     year: remote.year,
     parents: remote.parents,
@@ -731,9 +760,9 @@ $("createFamily").onclick = () => withStore("Saving…", async () => {
 });
 function renderHome() {
   $("homeKicker").textContent = remote.familyName + (remote.year ? " · " + remote.year : "");
-  const picks = remote.kids.filter(k => !isManaged(k.name));
+  const picks = remote.kids.filter(k => !managerOf(k));
   $("kidPicks").innerHTML = picks.concat(parentLists()).map(k => {
-    const extra = managedNames(k.name).map(kidByName).filter(Boolean).map(c => c.name);
+    const extra = managedKids(k).map(c => c.name);
     const note = extra.length ? "Also adds for " + extra.join(" and ") : k.parent ? "See or add wishes" : "Add a wish";
     return `<button class="pick" data-kid="${esc(k.id)}"><strong>${esc(k.name)}</strong><span>${esc(note)}</span></button>`;
   }).join("");
@@ -754,6 +783,7 @@ function browseCard(w) {
     ${photoHtml(w)}
     ${seenPrice(w)}
     ${linkHtml(w.link, "Open link")}
+    ${claimHtml(w)}
   </article>`;
 }
 function renderBrowse() {
@@ -762,6 +792,7 @@ function renderBrowse() {
   const wishes = publicWishes();
   const known = new Set(kids.map(k => k.id));
   const groups = kids.map(k => ({
+    parent: k.parent,
     name: k.name || "Someone",
     wishes: wishes.filter(w => w.kidId === k.id)
   }));
@@ -782,22 +813,25 @@ function renderBrowse() {
     const cards = g.wishes.length
       ? g.wishes.map(browseCard).join("")
       : `<div class="card empty">Nothing here yet.</div>`;
-    return `<div class="section-label">${esc(g.name)}${count}</div>${cards}`;
+    const panel = g.parent && g.name === parentLists()[0].name ? planPanel() : "";
+    return `${panel}<div class="section-label">${esc(g.name)}${count}</div>${cards}`;
   }).join("") : `<div class="card empty">No lists yet.</div>`;
   showPhotos($("browseBody"));
+  bindPlan($("browseBody"));
 }
 function openKid(id) {
   activeKid = id;
   resetWishForm();
   renderKid();
   show("kid");
+  if (parentLists().some(p => p.id === id)) refreshPlan();
 }
 function visibleKidWishes() {
   return remote.wishes.filter(w => w.kidId === activeKid);
 }
 function renderKid() {
   const current = people().find(k => k.id === activeKid) || remote.kids[0];
-  const owner = listsFor(current).length > 1 ? current : remote.kids.find(k => managedNames(k.name).includes(norm(current.name))) || current;
+  const owner = listsFor(current).length > 1 ? current : remote.kids.find(k => k.id === (current.parent ? "" : managerOf(current))) || current;
   const lists = listsFor(owner);
   if (!lists.some(k => k.id === activeKid)) activeKid = owner.id;
   const showing = people().find(k => k.id === activeKid);
@@ -810,7 +844,7 @@ function renderKid() {
   ).join("") : "";
   $("listSwitch").querySelectorAll("[data-switch]").forEach(btn => btn.onclick = () => { activeKid = btn.dataset.switch; if (editingId) resetWishForm(); renderKid(); });
   const mine = visibleKidWishes();
-  $("kidWishes").innerHTML = mine.length ? mine.map(w => `
+  $("kidWishes").innerHTML = (showing.parent ? planPanel() : "") + (mine.length ? mine.map(w => `
     <article class="card">
       <div class="wish-top">
         <div>
@@ -826,7 +860,9 @@ function renderKid() {
       ${photoHtml(w)}
       ${seenPrice(w)}
       ${linkHtml(w.link, "Link")}
-    </article>`).join("") : `<div class="card empty">Nothing here yet.</div>`;
+      ${claimHtml(w)}
+    </article>`).join("") : `<div class="card empty">Nothing here yet.</div>`);
+  bindPlan($("kidWishes"));
   showPhotos($("kidWishes"));
   $("kidWishes").querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => startEdit(btn.dataset.edit));
   $("kidWishes").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
@@ -993,6 +1029,150 @@ function checkForDetails(id) {
     });
   }, seconds * 1000));
 }
+// Kids' gift plan: who is buying which gift for the parents. It lives in its own file,
+// locked with a code only the kids know, so the parents' key and passcode do not open it.
+const PLAN_PATH = "kids-plan.json";
+const PLAN_CODE_KEY = "family-christmas-kids-code";
+const PLAN_ME_KEY = "family-christmas-me";
+let planCode = localStorage.getItem(PLAN_CODE_KEY) || "";
+let planMe = localStorage.getItem(PLAN_ME_KEY) || "";
+let plan = null;
+let planSha = null;
+let planMode = "join";
+async function readPlan(code = planCode) {
+  let file;
+  try { file = await gh("GET", photoApi(PLAN_PATH) + "?ref=main"); }
+  catch (err) {
+    if (err.status !== 404) throw err;
+    plan = null; planSha = null;
+    return "none";
+  }
+  planSha = file.sha;
+  if (!code) { plan = null; return "locked"; }
+  try { plan = await decryptStatus(JSON.parse(atob(file.content.replace(/\n/g, ""))), code); }
+  catch { plan = null; return "locked"; }
+  return "open";
+}
+async function writePlan(next, code) {
+  const body = { message: "Update kids' gift plan", content: btoa(JSON.stringify(await encryptStatus(next, code))), branch: "main" };
+  if (planSha) body.sha = planSha;
+  const saved = await gh("PUT", photoApi(PLAN_PATH), body);
+  planSha = saved.content.sha;
+  plan = next;
+}
+async function updatePlan(change) {
+  for (let attempt = 0; ; attempt++) {
+    if (await readPlan() !== "open") throw new Error("The kids’ code has changed. Open the gift plan again.");
+    const next = { claims: { ...plan.claims } };
+    change(next.claims);
+    Object.keys(next.claims).forEach(id => { if (next.claims[id].year < listYear()) delete next.claims[id]; });
+    try { return await writePlan(next, planCode); }
+    catch (err) {
+      if (err.status !== 409 || attempt >= 3) throw err;
+      await new Promise(r => setTimeout(r, 200 + Math.random() * 400));
+    }
+  }
+}
+function planName(claim) { return (remote.kids.find(k => k.id === claim.by) || {}).name || claim.name || "Someone"; }
+function planPanel() {
+  if (parentUnlocked) return "";
+  if (!plan) return `<div class="card"><h3>Kids only</h3>
+    <p class="meta">See who’s getting what, so nobody buys the same gift. It opens with the kids’ secret code. Parents can’t see it.</p>
+    <button class="btn btn-block" type="button" data-plan-open>Open the kids’ gift plan</button></div>`;
+  const lost = Object.entries(plan.claims).filter(([id, c]) => c.year === listYear() && !remote.wishes.some(w => w.id === id));
+  return `<div class="card"><h3>Kids’ gift plan is open</h3>
+    <p class="meta">Hide it before a parent uses this phone.</p>
+    ${lost.map(([id, c]) => `<p class="meta">${esc(planName(c))} was getting “${esc(c.title)}” for ${esc(c.forName)}. It’s no longer on the list. <button class="danger" type="button" data-unclaim="${esc(id)}">Clear</button></p>`).join("")}
+    <button class="btn btn-block" type="button" data-plan-hide>Hide the gift plan</button></div>`;
+}
+function claimHtml(w) {
+  if (parentUnlocked || !plan || !parentLists().some(p => p.id === w.kidId)) return "";
+  const claim = plan.claims[w.id];
+  if (!claim) return `<div class="plan"><button class="btn-gold" type="button" data-claim-gift="${esc(w.id)}">I’m getting this</button></div>`;
+  if (claim.by === planMe) return `<div class="plan"><p class="hidden-note">✓ You’re getting this</p><button class="icon-btn" type="button" data-unclaim="${esc(w.id)}">Change my mind</button></div>`;
+  return `<div class="plan"><p class="hidden-note">✓ ${esc(planName(claim))} is getting this</p></div>`;
+}
+function redrawPlan() {
+  if ($("browse").classList.contains("on")) renderBrowse();
+  if ($("kid").classList.contains("on")) renderKid();
+}
+function bindPlan(root) {
+  root.querySelectorAll("[data-plan-open]").forEach(btn => btn.onclick = openPlanDialog);
+  root.querySelectorAll("[data-plan-hide]").forEach(btn => btn.onclick = () => {
+    planCode = ""; plan = null;
+    localStorage.removeItem(PLAN_CODE_KEY);
+    redrawPlan();
+  });
+  root.querySelectorAll("[data-claim-gift]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
+    const w = remote.wishes.find(x => x.id === btn.dataset.claimGift);
+    if (!w) return;
+    const forName = people().find(p => p.id === w.kidId).name;
+    try {
+      await updatePlan(claims => {
+        const taken = claims[w.id];
+        if (taken && taken.by !== planMe) throw new Error(planName(taken) + " is already getting that one.");
+        claims[w.id] = { by: planMe, name: kidName(planMe), title: w.title, forName, year: listYear() };
+      });
+    } finally { redrawPlan(); }
+  }));
+  root.querySelectorAll("[data-unclaim]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
+    try { await updatePlan(claims => { delete claims[btn.dataset.unclaim]; }); } finally { redrawPlan(); }
+  }));
+}
+// Refresh the plan without a message when this phone already has the code.
+function refreshPlan() {
+  if (!planCode || parentUnlocked) return;
+  storeQueue = storeQueue.then(async () => {
+    try { await readPlan(); redrawPlan(); } catch {}
+  });
+}
+function setPlanMode(mode) {
+  planMode = mode;
+  $("planMsg").textContent = "";
+  $("planCode").value = "";
+  $("planReset").hidden = mode !== "join";
+  $("planOk").textContent = mode === "join" ? "Open" : mode === "reset" ? "Erase and start over" : "Set the code";
+  $("planLede").textContent = mode === "join" ? "Enter the code the kids share. Ask a brother or sister if you don’t have it."
+    : mode === "reset" ? "This erases who is getting what for everyone. Pick a new code and share it with the other kids."
+    : "You’re the first one here. Pick a code your parents won’t guess, then share it with the other kids.";
+}
+function openPlanDialog() {
+  withStore("Loading…", async () => {
+    const state = await readPlan();
+    hideToast();
+    if (state === "open") return redrawPlan();
+    $("planWho").innerHTML = `<option value="">Pick your name</option>` + remote.kids.map(k => `<option value="${esc(k.id)}" ${k.id === planMe ? "selected" : ""}>${esc(k.name)}</option>`).join("");
+    setPlanMode(state === "none" ? "create" : "join");
+    $("planDialog").showModal();
+  });
+}
+$("planCancel").onclick = () => $("planDialog").close();
+$("planReset").onclick = () => setPlanMode("reset");
+$("planForm").onsubmit = (e) => {
+  e.preventDefault();
+  const code = $("planCode").value.trim();
+  const who = $("planWho").value;
+  const say = msg => { $("planMsg").textContent = msg; };
+  if (!who) return say("Pick your name first.");
+  if (code.length < 4) return say("The code needs at least 4 characters.");
+  const mode = planMode;
+  $("planOk").disabled = true;
+  withStore("Checking…", async () => {
+    try {
+      const state = await readPlan(code);
+      if (mode === "join" && state !== "open") return say("That code doesn’t open it. Try again.");
+      if (mode === "create" && state === "locked") { setPlanMode("join"); return say("Someone just set a code. Ask them for it."); }
+      if (mode === "reset" || state === "none") await writePlan({ claims: {} }, code);
+      planCode = code; planMe = who;
+      localStorage.setItem(PLAN_CODE_KEY, code);
+      localStorage.setItem(PLAN_ME_KEY, who);
+      $("planDialog").close();
+      redrawPlan();
+    } catch (err) { say(err.status === 409 || err.status === 422 ? "Someone else changed it just now. Try again." : err.message); }
+    finally { $("planOk").disabled = false; }
+  });
+};
+
 let editingId = null;
 function editingWish() { return editingId && remote.wishes.find(w => w.id === editingId); }
 function syncWishForm() {
@@ -1110,7 +1290,7 @@ function renderStats() {
   $("stats").innerHTML = `
     <div class="stat"><b>${dollars(spent)}</b><span>bought</span></div>
     <div class="stat"><b>${dollars(planned)}</b><span>planned</span></div>
-    <div class="stat"><b>${dollars(TOTAL_BUDGET - spent - planned)}</b><span>left of ${dollars(TOTAL_BUDGET)}</span></div>`;
+    <div class="stat"><b>${dollars(totalBudget() - spent - planned)}</b><span>left of ${dollars(totalBudget())}</span></div>`;
 }
 function budgetHtml(k) {
   const cap = budgetFor(k);
@@ -1127,6 +1307,89 @@ function refreshTotals() {
     if (kid) el.innerHTML = budgetHtml(kid);
   });
 }
+// Work on a copy, then apply it to the latest list on save so other phones' changes are kept.
+function setupFamilyForm() {
+  let parents = remote.parents.map(name => ({ was: name, name }));
+  let kids = remote.kids.map(k => ({ id: k.id, name: k.name, budget: String(budgetFor(k)), managedBy: managerOf(k) }));
+  const gone = new Set();
+  const say = msg => { $("setMsg").textContent = msg; };
+  const hasWishes = id => parentWishes().some(w => w.kidId === id);
+  const total = () => { $("setTotal").textContent = "Total budget: " + dollars(kids.reduce((sum, k) => sum + money(k.budget), 0)); };
+  const draw = () => {
+    $("setParents").innerHTML = parents.map((p, i) => `<div class="row" style="margin-bottom:8px;align-items:center">
+        <input data-parent="${i}" maxlength="30" aria-label="Parent name" value="${esc(p.name)}" />
+        <button class="danger" data-drop-parent="${i}" type="button" style="flex:0" aria-label="Remove ${esc(p.name || "parent")}">Remove</button></div>`).join("");
+    $("setKids").innerHTML = kids.map((k, i) => `<div class="person">
+        <div class="row">
+          <input data-kid-name="${i}" maxlength="30" aria-label="Name" placeholder="Name" value="${esc(k.name)}" />
+          <input data-kid-budget="${i}" inputmode="decimal" maxlength="8" aria-label="Budget for ${esc(k.name || "new person")}" placeholder="Budget $" value="${esc(k.budget)}" style="flex:0 0 96px" />
+        </div>
+        <div class="row" style="margin-top:8px;align-items:center">
+          <select data-kid-boss="${i}" aria-label="Who adds wishes for ${esc(k.name || "new person")}">
+            <option value="">Has their own button</option>
+            ${kids.filter(o => o.id !== k.id && o.name.trim()).map(o => `<option value="${esc(o.id)}" ${o.id === k.managedBy ? "selected" : ""}>Under ${esc(o.name)}’s list</option>`).join("")}
+          </select>
+          <button class="danger" data-drop-kid="${i}" type="button" style="flex:0" aria-label="Remove ${esc(k.name || "new person")}">Remove</button>
+        </div></div>`).join("");
+    const each = (sel, fn) => $("familyForm").querySelectorAll(sel).forEach(fn);
+    each("[data-parent]", el => el.oninput = () => { parents[el.dataset.parent].name = el.value; });
+    each("[data-kid-name]", el => { el.oninput = () => { kids[el.dataset.kidName].name = el.value; }; });
+    each("[data-kid-budget]", el => el.oninput = () => { kids[el.dataset.kidBudget].budget = el.value; total(); });
+    each("[data-kid-boss]", el => {
+      el.onchange = () => { kids[el.dataset.kidBoss].managedBy = el.value; };
+      // Pick up names typed since the last redraw.
+      el.onfocus = () => [...el.options].forEach(o => { const k = kids.find(x => x.id === o.value); if (k && k.name.trim()) o.textContent = "Under " + k.name.trim() + "’s list"; });
+    });
+    each("[data-drop-parent]", el => el.onclick = () => {
+      const p = parents[el.dataset.dropParent];
+      if (p.was && hasWishes("parent-" + norm(p.was))) return say("Remove " + p.was + "’s wishes first.");
+      parents = parents.filter(x => x !== p); say(""); draw();
+    });
+    each("[data-drop-kid]", el => el.onclick = () => {
+      const k = kids[el.dataset.dropKid];
+      if (hasWishes(k.id)) return say("Remove " + k.name + "’s wishes first.");
+      gone.add(k.id);
+      kids = kids.filter(x => x !== k);
+      kids.forEach(x => { if (x.managedBy === k.id) x.managedBy = ""; });
+      say(""); draw();
+    });
+    total();
+  };
+  draw();
+  $("addParent").onclick = () => { parents.push({ was: "", name: "" }); draw(); $("setParents").lastElementChild.querySelector("input").focus(); };
+  $("addKid").onclick = () => { kids.push({ id: uid(), name: "", budget: "", managedBy: "" }); draw(); $("setKids").lastElementChild.querySelector("input").focus(); };
+  $("familyForm").onsubmit = (e) => {
+    e.preventDefault();
+    const familyName = $("setFamily").value.trim();
+    const ps = parents.map(p => ({ ...p, name: p.name.trim() })).filter(p => p.name || p.was);
+    const ks = kids.map(k => ({ ...k, name: k.name.trim() }));
+    if (!familyName || ps.some(p => !p.name) || ks.some(k => !k.name)) return say("Every name needs to be filled in.");
+    if (!ps.length || !ks.length) return say("Keep at least one parent and one kid.");
+    const names = ps.concat(ks).map(x => norm(x.name));
+    if (new Set(names).size !== names.length) return say("Two people have the same name. Make them different.");
+    if (ks.some(k => k.budget.trim() && !/^\$?\s*[\d,]+(\.\d{1,2})?$/.test(k.budget.trim()))) return say("Budgets need to be plain dollar amounts.");
+    const nested = ks.find(k => k.managedBy && (ks.find(o => o.id === k.managedBy) || {}).managedBy);
+    if (nested) return say(nested.name + " can’t go under someone who is under another list.");
+    say("");
+    withStore("Saving…", async () => {
+      await updateRemote(() => {
+        const dropped = remote.parents.filter(name => parents.every(p => p.was !== name)).map(name => "parent-" + norm(name));
+        if (parentWishes().some(w => gone.has(w.kidId) || dropped.includes(w.kidId))) throw new Error("Someone just added a wish for a person you removed. Nothing was changed.");
+        const newIds = {}, newNames = {};
+        ps.forEach(p => { if (p.was) { newIds["parent-" + norm(p.was)] = "parent-" + norm(p.name); newNames[p.was] = p.name; } });
+        remote.wishes.forEach(w => { if (newIds[w.kidId]) w.kidId = newIds[w.kidId]; });
+        Object.values(statusBag.items).forEach(st => { if (newNames[st.claimedBy]) st.claimedBy = newNames[st.claimedBy]; });
+        remote.familyName = familyName;
+        remote.parents = ps.map(p => p.name);
+        const others = remote.kids.filter(k => !gone.has(k.id) && !ks.some(x => x.id === k.id));
+        remote.kids = ks.map(k => ({ ...remote.kids.find(x => x.id === k.id), id: k.id, name: k.name, budget: money(k.budget), managedBy: k.managedBy })).concat(others);
+      }, true);
+      $("brandName").textContent = remote.familyName + " Christmas List";
+      renderParent();
+      toast("Family settings saved", 2500);
+    });
+  };
+}
 function renderSettings() {
   $("parentBody").innerHTML = `<div class="card">
       <h3>This phone</h3>
@@ -1134,6 +1397,20 @@ function renderSettings() {
       <button class="btn btn-block" id="lockParents" type="button">Lock parent side</button>
       <button class="btn btn-block" id="changeKey" type="button">Change store key</button>
     </div>
+    <form class="card" id="familyForm" novalidate>
+      <h3>Family and budgets</h3>
+      <label for="setFamily">Family name</label>
+      <input id="setFamily" maxlength="40" value="${esc(remote.familyName)}" />
+      <label>Parents</label>
+      <div id="setParents"></div>
+      <button class="btn btn-block" id="addParent" type="button">Add a parent</button>
+      <label>Kids and grandkids</label>
+      <div id="setKids"></div>
+      <button class="btn btn-block" id="addKid" type="button">Add a kid or grandkid</button>
+      <p class="meta" id="setTotal"></p>
+      <p class="meta" id="setMsg" role="alert" style="color:var(--rose)"></p>
+      <button class="btn-gold btn-block" type="submit">Save family settings</button>
+    </form>
     <div class="card">
       <h3>Start a new year</h3>
       <p class="meta">Saves a copy of this year in the private store, then clears the list. Names, budgets, and the passcode stay.</p>
@@ -1148,6 +1425,7 @@ function renderSettings() {
         </div>
       </form>
     </div>`;
+  setupFamilyForm();
   const describe = () => {
     const count = parentWishes().length;
     const year = Number($("oldYear").value);
@@ -1198,7 +1476,7 @@ function renderParent() {
   const shown = parentTab === "all" ? wishes : wishes.filter(w => !itemStatus(w.id).purchased);
   // Open skips grandkids with nothing to buy; Shop and All list everyone.
   const typing = document.activeElement && document.activeElement.dataset.field ? { ...document.activeElement.dataset } : null;
-  const lists = remote.kids.filter(k => parentTab !== "open" || !isManaged(k.name) || shown.some(w => w.kidId === k.id));
+  const lists = remote.kids.filter(k => parentTab !== "open" || !managerOf(k) || shown.some(w => w.kidId === k.id));
   $("parentBody").innerHTML = lists.map(k => {
     const items = shown.filter(w => w.kidId === k.id);
     const cap = budgetFor(k);
@@ -1342,12 +1620,14 @@ $("browseBtn").onclick = () => withStore("Loading…", async () => {
   await loadPublicList();
   renderBrowse();
   show("browse");
+  refreshPlan();
   window.scrollTo(0, 0);
   hideToast();
 });
 $("browseRefresh").onclick = () => withStore("Refreshing…", async () => {
   await loadPublicList();
   renderBrowse();
+  refreshPlan();
   toast("Refreshed");
 });
 
