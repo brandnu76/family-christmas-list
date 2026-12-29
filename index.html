@@ -509,6 +509,7 @@ async function gh(method, path, body) {
   try {
     const res = await fetch("https://api.github.com" + path, {
       method,
+      cache: "no-store", // a cached copy has an old sha, so the next save would be refused
       headers: {
         Authorization: "Bearer " + token,
         Accept: "application/vnd.github+json",
@@ -562,38 +563,37 @@ async function loadPublicList() {
   await readListFile();
 }
 async function putRemote() {
-  if (parentPin) remote.status = await encryptStatus(statusBag, parentPin);
+  // Only re-encrypt after a successful unlock, or a wrong passcode would replace the parents' data.
+  if (parentUnlocked) remote.status = await encryptStatus(statusBag, parentPin);
   const content = btoa(unescape(encodeURIComponent(JSON.stringify(publicView()))));
   const body = { message: "Update family Christmas list", content, branch: "main" };
   if (sha) body.sha = sha;
   const saved = await gh("PUT", `/repos/${OWNER}/${DATA_REPO}/contents/${DATA_PATH}`, body);
   sha = saved.content.sha;
 }
-async function saveRemote() {
-  try {
-    await putRemote();
-  } catch (err) {
-    if (err.status !== 409) throw err;
-    const mine = {
-      familyName: remote.familyName,
-      parents: remote.parents.slice(),
-      kids: remote.kids.slice(),
-      wishes: remote.wishes.slice(),
-      statusBag: JSON.parse(JSON.stringify(statusBag))
-    };
-    toast("Someone else saved. Trying again…", 0);
+// Load the latest list, apply one change, save. If another phone saved first,
+// start over from its version so neither change is lost.
+async function updateRemote(change, needsParent) {
+  for (let attempt = 0; ; attempt++) {
     await loadRemote();
-    remote.familyName = mine.familyName;
-    remote.parents = mine.parents;
-    remote.kids = mine.kids;
-    remote.wishes = mine.wishes;
-    statusBag = mine.statusBag;
-    await putRemote();
+    if (needsParent && !parentUnlocked) throw new Error("Passcode no longer opens the list. Unlock again.");
+    change();
+    try { return await putRemote(); }
+    catch (err) {
+      if (err.status !== 409 || attempt >= 3) throw err;
+      toast("Someone else saved. Trying again…", 0);
+      await new Promise(r => setTimeout(r, 200 + Math.random() * 400));
+    }
   }
 }
-async function withStore(label, fn) {
-  if (typeof label === "function") { fn = label; label = "Working…"; }
-  if (busy) return toast("Still working…");
+let storeQueue = Promise.resolve();
+// Run store work one at a time, in order, so a quick second tap is not dropped.
+function withStore(label, fn) {
+  const run = storeQueue.then(() => runStore(label, fn));
+  storeQueue = run;
+  return run;
+}
+async function runStore(label, fn) {
   busy = true;
   const working = label || "Working…";
   document.body.classList.add("is-saving");
@@ -618,7 +618,13 @@ async function boot() {
   await withStore("Loading…", async () => {
     try { await loadRemote(); }
     catch (err) {
-      if (/Not Found/i.test(err.message)) { show("setup"); return; }
+      if (err.status === 404) { show("setup"); return; }
+      show("join");
+      if (err.status === 401) {
+        localStorage.removeItem(TOKEN_KEY);
+        throw new Error("The store key expired or was revoked. Paste a new one.");
+      }
+      $("tokenInput").value = token;
       throw err;
     }
     $("brandName").textContent = remote.familyName + " Christmas List";
@@ -644,6 +650,7 @@ $("createFamily").onclick = () => withStore("Saving…", async () => {
   if (!pin) return toast("Add a parent passcode");
   if (!parents.length || !kids.length) return toast("Add parents and kids");
   parentPin = pin;
+  parentUnlocked = true;
   sessionStorage.setItem("family-christmas-pin", pin);
   statusBag = { items: {}, hidden: [] };
   remote = {
@@ -653,7 +660,7 @@ $("createFamily").onclick = () => withStore("Saving…", async () => {
     status: await encryptStatus(statusBag, pin)
   };
   sha = null;
-  await saveRemote();
+  await putRemote();
   toast("Private list created");
   renderHome();
   show("home");
@@ -748,9 +755,7 @@ function renderKid() {
       ${linkHtml(w.link, "Link")}
     </article>`).join("") : `<div class="card empty">Nothing here yet.</div>`;
   $("kidWishes").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    await loadRemote();
-    remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del);
-    await saveRemote();
+    await updateRemote(() => { remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del); });
     renderKid();
   }));
 }
@@ -767,20 +772,19 @@ function setStatus(id, patch) {
 $("wishForm").onsubmit = (e) => {
   e.preventDefault();
   withStore("Saving…", async () => {
-    await loadRemote();
     const title = $("wishTitle").value.trim();
     if (!title) return;
     const link = safeUrl($("wishLink").value);
     if (link === null) return toast("That link does not look valid");
-    remote.wishes.push({
+    const wish = {
       id: uid(),
       kidId: activeKid,
       title,
       details: $("wishDetails").value.trim(),
       link,
       priority: Number($("wishPrio").value)
-    });
-    await saveRemote();
+    };
+    await updateRemote(() => { remote.wishes.push(wish); });
     $("wishForm").reset();
     renderKid();
   });
@@ -790,11 +794,13 @@ $("parentEntry").onclick = () => {
   show("pin");
 };
 $("unlock").onclick = () => withStore("Checking…", async () => {
-  parentPin = $("pinInput").value.trim();
-  if (!parentPin) return toast("Enter the passcode");
+  const pin = $("pinInput").value.trim();
+  if (!pin) return toast("Enter the passcode");
   try {
-    statusBag = await decryptStatus(remote.status, parentPin);
+    statusBag = await decryptStatus(remote.status, pin);
+    parentPin = pin;
     parentUnlocked = true;
+    $("pinInput").value = "";
     sessionStorage.setItem("family-christmas-pin", parentPin);
     renderParent();
     show("parent");
@@ -802,27 +808,71 @@ $("unlock").onclick = () => withStore("Checking…", async () => {
     toast("Wrong passcode");
   }
 });
-function renderParent() {
-  if (!parentUnlocked) return;
-  const open = remote.wishes.filter(w => !itemStatus(w.id).purchased);
+function parentWishes() { return remote.wishes.concat(statusBag.hidden || []); }
+function renderStats() {
   const spent = Object.values(statusBag.items).reduce((s, st) => s + (st.purchased ? money(st.price) : 0), 0);
   const planned = Object.values(statusBag.items).reduce((s, st) => s + (!st.purchased ? money(st.price) : 0), 0);
   $("stats").innerHTML = `
     <div class="stat"><b>${dollars(spent)}</b><span>bought</span></div>
     <div class="stat"><b>${dollars(planned)}</b><span>planned</span></div>
     <div class="stat"><b>${dollars(TOTAL_BUDGET - spent - planned)}</b><span>left of ${dollars(TOTAL_BUDGET)}</span></div>`;
-  const lists = parentTab === "shop" ? remote.kids : remote.kids.filter(k => !isManaged(k.name) || parentTab === "all");
+}
+function budgetHtml(k) {
+  const cap = budgetFor(k);
+  const use = kidSpend(k.id);
+  const remain = cap - use.spent - use.planned;
+  return `<div class="meta">${dollars(use.spent)} bought · ${dollars(use.planned)} planned · ${dollars(remain)} left</div>
+        <div class="bar ${remain < 0 ? "over" : ""}"><span style="width:${Math.min(100, cap ? ((use.spent + use.planned) / cap) * 100 : 0)}%"></span></div>`;
+}
+// Update totals in place so typing in another box is not interrupted.
+function refreshTotals() {
+  renderStats();
+  $("parentBody").querySelectorAll("[data-budget]").forEach(el => {
+    const kid = remote.kids.find(k => k.id === el.dataset.budget);
+    if (kid) el.innerHTML = budgetHtml(kid);
+  });
+}
+function renderSettings() {
+  $("parentBody").innerHTML = `<div class="card">
+      <h3>This phone</h3>
+      <p class="meta">Lock the parent side before handing this phone to a kid.</p>
+      <button class="btn btn-block" id="lockParents" type="button">Lock parent side</button>
+      <button class="btn btn-block" id="changeKey" type="button">Change store key</button>
+    </div>`;
+  const lock = () => {
+    parentPin = "";
+    parentUnlocked = false;
+    statusBag = { items: {}, hidden: [] };
+    sessionStorage.removeItem("family-christmas-pin");
+    $("parentBody").innerHTML = "";
+    $("stats").innerHTML = "";
+  };
+  $("lockParents").onclick = () => withStore("Locking…", async () => { lock(); goHome(); });
+  $("changeKey").onclick = () => withStore("Working…", async () => {
+    lock();
+    token = "";
+    localStorage.removeItem(TOKEN_KEY);
+    $("tokenInput").value = "";
+    show("join");
+    hideToast();
+  });
+}
+function renderParent() {
+  if (!parentUnlocked) return;
+  ["open", "all", "shop", "set"].forEach(tab => {
+    $("tab" + tab[0].toUpperCase() + tab.slice(1)).classList.toggle("on", tab === parentTab);
+  });
+  renderStats();
+  if (parentTab === "set") return renderSettings();
+  const wishes = parentWishes();
+  const shown = parentTab === "all" ? wishes : wishes.filter(w => !itemStatus(w.id).purchased);
+  // Open skips grandkids with nothing to buy; Shop and All list everyone.
+  const lists = remote.kids.filter(k => parentTab !== "open" || !isManaged(k.name) || shown.some(w => w.kidId === k.id));
   $("parentBody").innerHTML = lists.map(k => {
-    const items = (parentTab === "all" ? remote.wishes : remote.wishes.filter(w => !itemStatus(w.id).purchased)).filter(w => w.kidId === k.id);
+    const items = shown.filter(w => w.kidId === k.id);
     const cap = budgetFor(k);
-    const use = kidSpend(k.id);
-    const remain = cap - use.spent - use.planned;
-    const over = remain < 0;
     return `<div class="section-label">${esc(k.name)} · ${dollars(cap)}</div>
-      <div class="card">
-        <div class="meta">${dollars(use.spent)} bought · ${dollars(use.planned)} planned · ${dollars(remain)} left</div>
-        <div class="bar ${over ? "over" : ""}"><span style="width:${Math.min(100, cap ? ((use.spent + use.planned) / cap) * 100 : 0)}%"></span></div>
-      </div>
+      <div class="card" data-budget="${k.id}">${budgetHtml(k)}</div>
       ${items.length ? items.map(wishCard).join("") : `<div class="card empty">No ${parentTab === "open" ? "open " : ""}wishes.</div>`}
       <button class="btn-ghost" data-addfor="${k.id}" style="margin-top:8px">Add a wish for ${esc(k.name)}</button>
       <form class="card" data-addform="${k.id}" hidden>
@@ -859,37 +909,35 @@ function wishCard(w) {
 }
 function bindParent() {
   $("parentBody").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    await loadRemote();
-    remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del);
-    if (statusBag.hidden) statusBag.hidden = statusBag.hidden.filter(w => w.id !== btn.dataset.del);
-    delete statusBag.items[btn.dataset.del];
-    await saveRemote();
+    await updateRemote(() => {
+      remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del);
+      statusBag.hidden = (statusBag.hidden || []).filter(w => w.id !== btn.dataset.del);
+      delete statusBag.items[btn.dataset.del];
+    }, true);
     renderParent();
   }));
-  $("parentBody").querySelectorAll("[data-got]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    await loadRemote();
-    const st = itemStatus(btn.dataset.got);
-    setStatus(btn.dataset.got, { purchased: !st.purchased });
-    await saveRemote();
-    renderParent();
-  }));
+  $("parentBody").querySelectorAll("[data-got]").forEach(btn => btn.onclick = () => {
+    const purchased = !itemStatus(btn.dataset.got).purchased;
+    withStore("Saving…", async () => {
+      await updateRemote(() => setStatus(btn.dataset.got, { purchased }), true);
+      renderParent();
+    });
+  });
   $("parentBody").querySelectorAll("[data-claim]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    await loadRemote();
-    setStatus(btn.dataset.claim, { claimedBy: btn.dataset.who });
-    await saveRemote();
+    await updateRemote(() => setStatus(btn.dataset.claim, { claimedBy: btn.dataset.who }), true);
     renderParent();
   }));
   $("parentBody").querySelectorAll("[data-clear]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
-    await loadRemote();
-    setStatus(btn.dataset.clear, { claimedBy: "" });
-    await saveRemote();
+    await updateRemote(() => setStatus(btn.dataset.clear, { claimedBy: "" }), true);
     renderParent();
   }));
-  $("parentBody").querySelectorAll("[data-field]").forEach(input => input.onchange = () => withStore("Saving…", async () => {
-    await loadRemote();
-    setStatus(input.dataset.id, { [input.dataset.field]: input.value.trim() });
-    await saveRemote();
-  }));
+  $("parentBody").querySelectorAll("[data-field]").forEach(input => input.onchange = () => {
+    const value = input.value.trim();
+    withStore("Saving…", async () => {
+      await updateRemote(() => setStatus(input.dataset.id, { [input.dataset.field]: value }), true);
+      refreshTotals();
+    });
+  });
   $("parentBody").querySelectorAll("[data-addfor]").forEach(btn => btn.onclick = () => {
     const form = $("parentBody").querySelector(`[data-addform="${btn.dataset.addfor}"]`);
     form.hidden = !form.hidden;
@@ -897,14 +945,14 @@ function bindParent() {
   $("parentBody").querySelectorAll("[data-addform]").forEach(form => form.onsubmit = (e) => {
     e.preventDefault();
     withStore("Saving…", async () => {
-      await loadRemote();
       const title = form.querySelector("[data-title]").value.trim();
       if (!title) return;
       const secret = form.querySelector("[data-secret]").checked;
       const wish = { id: uid(), kidId: form.dataset.addform, title, details: "", link: "", priority: 2, secret };
-      if (secret) statusBag.hidden.push(wish);
-      else remote.wishes.push(wish);
-      await saveRemote();
+      await updateRemote(() => {
+        if (secret) (statusBag.hidden = statusBag.hidden || []).push(wish);
+        else remote.wishes.push(wish);
+      }, true);
       renderParent();
     });
   });
