@@ -6,6 +6,12 @@ Open the site: https://brandnu76.github.io/family-christmas-list/
 
 Wishes sync through the private data repo (`family-christmas-list-data`), not this public site. Bought, claimed, price, and parent notes stay encrypted with the parent passcode.
 
+## Parents' lists and photos
+
+Parents have wish lists on the home screen and in **See everyone's wishes**. They are left out of the Shopping tabs, because both parents share those.
+
+A wish can have a photo or screenshot. The app shrinks it, removes its location data, and saves it in `photos/` in the private data repo. Removing a wish removes its photo from the current files, but it stays in the repo's Git history. Starting a new year keeps the photos so the saved copy still works.
+
 ## Starting a new year
 
 Parents → Settings → **Start a new year** saves the list to `archive/<year>.json` in the private data repo, then clears wishes, claims, prices, and notes. Names, budgets, and the passcode stay. To undo it, put the archived file's contents back into `list.json`.
