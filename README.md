@@ -12,6 +12,10 @@ Parents have wish lists on the home screen and in **See everyone's wishes**. The
 
 A wish can have a photo or screenshot. The app shrinks it, removes its location data, and saves it in `photos/` in the private data repo. Removing a wish removes its photo from the current files, but it stays in the repo's Git history. Starting a new year keeps the photos so the saved copy still works.
 
+## Wishes from a link
+
+Paste a link and the name is optional. The app reads a first guess from the address. A GitHub Actions workflow in the private data repo then opens the page and fills in the name, price, and picture, usually within a minute or two. Many big shops block this, so **Edit** on a wish lets anyone fix it.
+
 ## Starting a new year
 
 Parents → Settings → **Start a new year** saves the list to `archive/<year>.json` in the private data repo, then clears wishes, claims, prices, and notes. Names, budgets, and the passcode stay. To undo it, put the archived file's contents back into `list.json`.

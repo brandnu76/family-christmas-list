@@ -362,7 +362,7 @@
         <div class="row">
           <div>
             <label for="wishLink">Link</label>
-            <input id="wishLink" type="url" inputmode="url" maxlength="300" placeholder="https://" />
+            <input id="wishLink" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="2000" placeholder="Paste a link" />
           </div>
           <div>
             <label for="wishPrio">How badly?</label>
@@ -373,7 +373,9 @@
             </select>
           </div>
         </div>
+        <p class="hint" id="linkHint">Paste a link and the name, picture, and price are filled in for you when the shop allows it.</p>
         <div class="row" style="margin-top:14px">
+          <button class="btn-ghost" id="cancelEdit" type="button" hidden>Cancel</button>
           <button class="btn-gold" id="addWishBtn" type="submit">Add to this list</button>
         </div>
       </form>
@@ -750,6 +752,7 @@ function browseCard(w) {
     </div>
     ${w.details ? `<div class="meta">${esc(w.details)}</div>` : ""}
     ${photoHtml(w)}
+    ${seenPrice(w)}
     ${linkHtml(w.link, "Open link")}
   </article>`;
 }
@@ -785,8 +788,7 @@ function renderBrowse() {
 }
 function openKid(id) {
   activeKid = id;
-  $("wishForm").reset();
-  clearPhoto();
+  resetWishForm();
   renderKid();
   show("kid");
 }
@@ -800,12 +802,13 @@ function renderKid() {
   if (!lists.some(k => k.id === activeKid)) activeKid = owner.id;
   const showing = people().find(k => k.id === activeKid);
   $("kidTitle").textContent = showing.name + "’s list";
-  $("addWishBtn").textContent = "Add to " + showing.name + "’s list";
+  if (editingId && !editingWish()) resetWishForm();
+  $("addWishBtn").textContent = editingId ? "Save changes" : "Add to " + showing.name + "’s list";
   $("kidLede").textContent = lists.length > 1 ? owner.name + " can add wishes for " + lists.slice(1).map(k => k.name).join(" and ") + "." : "";
   $("listSwitch").innerHTML = lists.length > 1 ? lists.map(k =>
     `<button class="chip ${k.id === activeKid ? "on" : ""}" data-switch="${k.id}" type="button">${esc(k.name)}</button>`
   ).join("") : "";
-  $("listSwitch").querySelectorAll("[data-switch]").forEach(btn => btn.onclick = () => { activeKid = btn.dataset.switch; renderKid(); });
+  $("listSwitch").querySelectorAll("[data-switch]").forEach(btn => btn.onclick = () => { activeKid = btn.dataset.switch; if (editingId) resetWishForm(); renderKid(); });
   const mine = visibleKidWishes();
   $("kidWishes").innerHTML = mine.length ? mine.map(w => `
     <article class="card">
@@ -814,13 +817,18 @@ function renderKid() {
           <div class="prio ${Number(w.priority) === 3 ? "must" : ""}">${prioLabel(w.priority)}</div>
           <h3>${esc(w.title)}</h3>
         </div>
-        <button class="danger" data-del="${w.id}">Remove</button>
+        <div style="display:flex;gap:14px;align-items:center">
+          <button class="icon-btn" data-edit="${w.id}" type="button">Edit</button>
+          <button class="danger" data-del="${w.id}">Remove</button>
+        </div>
       </div>
       ${w.details ? `<div class="meta">${esc(w.details)}</div>` : ""}
       ${photoHtml(w)}
+      ${seenPrice(w)}
       ${linkHtml(w.link, "Link")}
     </article>`).join("") : `<div class="card empty">Nothing here yet.</div>`;
   showPhotos($("kidWishes"));
+  $("kidWishes").querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => startEdit(btn.dataset.edit));
   $("kidWishes").querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => withStore("Saving…", async () => {
     const gone = remote.wishes.find(w => w.id === btn.dataset.del);
     await updateRemote(() => { remote.wishes = remote.wishes.filter(w => w.id !== btn.dataset.del); });
@@ -829,7 +837,7 @@ function renderKid() {
   }));
 }
 // Photos are separate files in the private repo; a wish only holds the path.
-const PHOTO_PATH = /^photos\/[a-z0-9]+\.jpg$/;
+const PHOTO_PATH = /^photos\/[a-z0-9]+\.(jpg|png|webp)$/;
 const photoUrls = new Map();
 let pendingPhoto = null;
 let photoPick = 0;
@@ -841,7 +849,7 @@ function photoHtml(w) {
 function photoUrl(path) {
   if (!photoUrls.has(path)) {
     const load = gh("GET", photoApi(path) + "?ref=main", null, { cache: "force-cache", timeout: 45000 })
-      .then(file => URL.createObjectURL(new Blob([unb64(file.content.replace(/\n/g, ""))], { type: "image/jpeg" })));
+      .then(file => URL.createObjectURL(new Blob([unb64(file.content.replace(/\n/g, ""))], { type: "image/" + path.split(".").pop().replace("jpg", "jpeg") })));
     load.catch(() => photoUrls.delete(path));
     photoUrls.set(path, load);
   }
@@ -899,7 +907,7 @@ function clearPhoto() {
   pendingPhoto = null;
   $("photoPreview").hidden = true;
   $("photoPreviewImg").removeAttribute("src");
-  $("wishTitle").required = true;
+  syncWishForm();
   $("addWishBtn").disabled = false;
 }
 async function pickPhoto(input) {
@@ -915,7 +923,7 @@ async function pickPhoto(input) {
     pendingPhoto = { path: `photos/${uid()}${uid()}.jpg`, dataUrl, uploaded: false };
     $("photoPreviewImg").src = dataUrl;
     $("photoPreview").hidden = false;
-    $("wishTitle").required = false;
+    syncWishForm();
   } catch {
     if (pick === photoPick) toast("That picture could not be opened. Try another one.", 4000);
   } finally {
@@ -949,6 +957,70 @@ $("libraryInput").onchange = () => pickPhoto($("libraryInput"));
 $("photoRemove").onclick = clearPhoto;
 $("photoClose").onclick = () => $("photoView").close();
 $("photoView").onclick = (e) => { if (e.target === $("photoView")) $("photoView").close(); };
+// A copied link often comes with words around it ("Look at this! https://...").
+function pickLink(raw) {
+  const hit = String(raw || "").match(/https?:\/\/[^\s<>"]+/i);
+  return safeUrl(hit ? hit[0] : raw);
+}
+function storeName(link) {
+  try { return new URL(link).hostname.replace(/^(www|m)\./, ""); } catch { return ""; }
+}
+// Shops often put the product name in the address. The store helper improves on this later.
+function nameFromLink(link) {
+  let best = [];
+  new URL(link).pathname.split("/").forEach(raw => {
+    let part;
+    try { part = decodeURIComponent(raw); } catch { return; }
+    const words = part.replace(/\.(html?|php|aspx?|p)$/i, "").split(/[-_+\s]+/).filter(Boolean);
+    while (words.length && /\d/.test(words[words.length - 1]) && /^[a-z]?\d{5,}$|^(?=.*\d)[a-z0-9]{8,}$/i.test(words[words.length - 1])) words.pop();
+    if (words.filter(w => /[a-z]{2}/i.test(w)).length >= 2 && words.length > best.length) best = words;
+  });
+  const name = best.join(" ").slice(0, 120).trim();
+  if (!name) return "From " + storeName(link);
+  return name === name.toLowerCase() ? name.replace(/(^|\s)[a-z]/g, c => c.toUpperCase()) : name;
+}
+function seenPrice(w) {
+  return w.foundPrice ? `<div class="meta">Seen for ${esc(w.foundPrice)}${w.link ? " at " + esc(storeName(w.link)) : ""}</div>` : "";
+}
+// The store helper takes a minute or so. Look again quietly while this list stays open.
+function checkForDetails(id) {
+  [45, 90, 180].forEach(seconds => setTimeout(() => {
+    if (!$("kid").classList.contains("on") || document.hidden) return;
+    const old = remote.wishes.find(w => w.id === id);
+    if (!old || old.lookup) return;
+    storeQueue = storeQueue.then(async () => {
+      try { await loadRemote(); if ($("kid").classList.contains("on")) renderKid(); } catch {}
+    });
+  }, seconds * 1000));
+}
+let editingId = null;
+function editingWish() { return editingId && remote.wishes.find(w => w.id === editingId); }
+function syncWishForm() {
+  const old = editingWish();
+  $("wishTitle").required = !(pendingPhoto || $("wishLink").value.trim() || (old && old.photo));
+  $("cancelEdit").hidden = !editingId;
+}
+function resetWishForm() {
+  editingId = null;
+  $("wishForm").reset();
+  clearPhoto();
+}
+function startEdit(id) {
+  const w = remote.wishes.find(x => x.id === id);
+  if (!w) return;
+  resetWishForm();
+  editingId = id;
+  $("wishTitle").value = w.title;
+  $("wishDetails").value = w.details || "";
+  $("wishLink").value = w.link || "";
+  $("wishPrio").value = String(w.priority || 2);
+  syncWishForm();
+  renderKid();
+  $("wishForm").scrollIntoView({ block: "start" });
+  $("wishTitle").focus({ preventScroll: true });
+}
+$("wishLink").oninput = syncWishForm;
+$("cancelEdit").onclick = () => { resetWishForm(); renderKid(); };
 function linkHtml(raw, label) {
   const url = safeUrl(raw);
   return url ? `<div class="meta"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a></div>` : "";
@@ -962,28 +1034,54 @@ function setStatus(id, patch) {
 }
 $("wishForm").onsubmit = (e) => {
   e.preventDefault();
+  const editing = editingId;
   withStore("Saving…", async () => {
     const photo = pendingPhoto;
-    const title = $("wishTitle").value.trim() || (photo ? "See photo" : "");
-    if (!title) return;
-    const link = safeUrl($("wishLink").value);
+    const link = pickLink($("wishLink").value);
     if (link === null) return toast("That link does not look valid");
-    const wish = {
-      id: uid(),
-      kidId: activeKid,
-      title,
+    const typed = $("wishTitle").value.trim();
+    const old = editing && remote.wishes.find(w => w.id === editing);
+    if (!typed && !link && !photo && !(old && old.photo)) return;
+    const auto = !typed && !!link;
+    const entry = {
+      title: typed || (link ? nameFromLink(link) : "See photo"),
       details: $("wishDetails").value.trim(),
       link,
       priority: Number($("wishPrio").value)
     };
+    const wish = { id: uid(), kidId: activeKid, ...entry };
+    if (auto) wish.autoTitle = true;
     if (photo) {
       await uploadPhoto(photo);
       wish.photo = photo.path;
     }
-    await updateRemote(() => { remote.wishes.push(wish); });
-    clearPhoto();
-    $("wishForm").reset();
+    let unused = null;
+    await updateRemote(() => {
+      if (!editing) { remote.wishes.push(wish); return; }
+      const w = remote.wishes.find(x => x.id === editing);
+      if (!w) throw new Error("That wish is no longer on the list.");
+      unused = null;
+      const newLink = (w.link || "") !== link;
+      if (auto) w.autoTitle = true;
+      else if (typed !== w.title) delete w.autoTitle;
+      Object.assign(w, entry);
+      // A new link, or a name left for us to fill in, needs a fresh look-up.
+      if (newLink || auto) delete w.lookup;
+      if (newLink) delete w.foundPrice;
+      if (photo || (newLink && w.photoFromLink)) {
+        if (w.photo) unused = { photo: w.photo };
+        delete w.photoFromLink;
+        if (photo) w.photo = photo.path; else delete w.photo;
+      }
+    });
+    const saved = remote.wishes.find(w => w.id === (editing || wish.id));
+    resetWishForm();
     renderKid();
+    if (saved && saved.link && !saved.lookup) {
+      toast("Saved. Details from the link show up in a minute or two.", 4000);
+      checkForDetails(saved.id);
+    }
+    await deletePhoto(unused);
   });
 };
 $("parentEntry").onclick = () => {
@@ -1136,11 +1234,12 @@ function wishCard(w) {
     </div>
     ${w.details ? `<div class="meta">${esc(w.details)}</div>` : ""}
     ${photoHtml(w)}
+    ${seenPrice(w)}
     ${linkHtml(w.link, "Open link")}
     <div class="chips">${claims}<button class="chip" data-clear="${w.id}">Clear claim</button></div>
     <div class="row">
       <input data-field="store" data-id="${w.id}" aria-label="Store" placeholder="Store" value="${esc(fieldValue(w.id, "store"))}" />
-      <input data-field="price" data-id="${w.id}" aria-label="Price" placeholder="Price" value="${esc(fieldValue(w.id, "price"))}" />
+      <input data-field="price" data-id="${w.id}" aria-label="Price" placeholder="${w.foundPrice ? "Price, seen " + esc(w.foundPrice) : "Price"}" value="${esc(fieldValue(w.id, "price"))}" />
     </div>
     <input data-field="adultNote" data-id="${w.id}" aria-label="Parent note" placeholder="Note only you two see" value="${esc(fieldValue(w.id, "adultNote"))}" style="margin-top:8px" />
   </article>`;
